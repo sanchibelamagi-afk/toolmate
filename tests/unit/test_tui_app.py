@@ -1,6 +1,8 @@
 import asyncio
 import logging
 
+from textual.widgets import Button, RichLog
+
 from toolmate.core.models import CompatibilityReport, CompatibilityResult, SystemInfo
 from toolmate.installers.base_installer import InstallationResult
 from toolmate.tui.app import (
@@ -47,6 +49,25 @@ def test_textual_app_smoke(monkeypatch):
             assert app.query_one("#dependency-table") is not None
             assert app.query_one("#detail") is not None
             assert app.query_one("#install-output") is not None
+            shortcut_buttons = list(app.query("#shortcut-bar Button"))
+            assert [str(button.label) for button in shortcut_buttons] == [
+                "[s] Scan",
+                "[i] Install",
+                "[u] Update",
+                "[b] Batch Install",
+                "[c] Configure Env",
+                "[m] Safe Mode",
+                "[/] Filter",
+                "[q] Quit",
+            ]
+            assert len({button.region.y for button in shortcut_buttons}) == 1
+            assert shortcut_buttons[-1].region.right <= app.size.width
+            log_lines = app.query_one("#install-output", RichLog).lines
+            log_text = " ".join(
+                " ".join(line.text for line in log_lines).split()
+            )
+            assert log_text.startswith("Ready. Select a tool and press [i]")
+            assert "toggle Safe Mode." in log_text
             assert app.query_one("#header-bar").border_title == "System Overview"
             assert app.query_one("#list-pane").border_title == "Dependencies"
             assert app.query_one("#detail-pane").border_title == "Package Details"
@@ -97,11 +118,19 @@ def test_install_action_opens_confirmation_modal(monkeypatch):
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             app.selected_id = "demo"
-            app.action_install()
+            await pilot.click("#shortcut-install")
             await pilot.pause()
 
             assert isinstance(app.screen, InstallConfirmScreen)
             assert app.screen.dependency_name == "Demo"
+            confirm = app.screen.query_one("#confirm", Button)
+            cancel = app.screen.query_one("#cancel", Button)
+            assert str(confirm.label) == "Confirm & Run"
+            assert str(cancel.label) == "Cancel"
+            assert confirm.styles.color.hex.lower() == "#ffffff"
+            assert confirm.styles.background.hex.lower() == "#2ea043"
+            assert cancel.styles.color.hex.lower() == "#ffffff"
+            assert cancel.styles.background.hex.lower() == "#30363d"
 
             app.screen.dismiss(False)
             await pilot.pause()
@@ -255,7 +284,7 @@ def test_batch_installation_continues_after_an_item_fails(monkeypatch, caplog):
     assert "Batch installation failed for fails" in caplog.text
 
 
-def test_safe_mode_toggle_updates_header_and_footer(monkeypatch):
+def test_safe_mode_toggle_updates_header_and_shortcut_label(monkeypatch):
     monkeypatch.setattr(
         "toolmate.tui.app.detect_system_info",
         lambda: type(
@@ -294,7 +323,9 @@ def test_safe_mode_toggle_updates_header_and_footer(monkeypatch):
             assert "SAFE MODE: ON" in str(
                 app.query_one("#header-bar").renderable
             )
-            assert "Safe Mode: ON" in str(app.query_one("#keys").renderable)
+            assert str(app.query_one("#shortcut-safe-mode", Button).label) == (
+                "[m] Safe Mode"
+            )
 
     asyncio.run(smoke())
 

@@ -12,7 +12,6 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import (
     Button,
     DataTable,
-    Footer,
     Header,
     Input,
     RichLog,
@@ -56,7 +55,7 @@ class InstallConfirmScreen(ModalScreen[bool]):
             yield Static("No command will execute automatically.")
             with Horizontal(id="confirm-actions"):
                 yield Button("Cancel", id="cancel")
-                yield Button("Confirm", id="confirm", variant="success")
+                yield Button("Confirm & Run", id="confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "confirm")
@@ -75,7 +74,7 @@ class UpdateConfirmScreen(ModalScreen[bool]):
             yield Static("No command will execute automatically.")
             with Horizontal(id="confirm-actions"):
                 yield Button("Cancel", id="cancel")
-                yield Button("Confirm", id="confirm", variant="success")
+                yield Button("Confirm & Run", id="confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "confirm")
@@ -96,7 +95,7 @@ class EnvironmentConfirmScreen(ModalScreen[bool]):
                 yield Static(Text(self.plan.preview(), style="cyan"))
             with Horizontal(id="confirm-actions"):
                 yield Button("Cancel", id="cancel")
-                yield Button("Confirm", id="confirm", variant="success")
+                yield Button("Confirm & Run", id="confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "confirm")
@@ -124,7 +123,7 @@ class InstallAllConfirmScreen(ModalScreen[bool]):
                     yield Static(f"[bold]{entry.name}[/bold]\n{command}")
             with Horizontal(id="confirm-actions"):
                 yield Button("Cancel", id="cancel")
-                yield Button("Confirm", id="confirm", variant="success")
+                yield Button("Confirm & Run", id="confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "confirm")
@@ -212,12 +211,33 @@ class ToolMateApp(App[None]):
         border-title-color: #7dcfff;
         border-title-style: bold;
     }
-    #keys {
+    #shortcut-bar {
         height: 3;
-        content-align: center middle;
+        align-horizontal: center;
         background: #24283b;
-        color: #c0caf5;
         border-top: solid #414868;
+    }
+    #shortcut-bar Button {
+        width: auto;
+        min-width: 1;
+        height: 3;
+        padding: 0;
+        border: none;
+        background: #30363d;
+        color: #ffffff;
+        text-style: bold;
+    }
+    #shortcut-bar Button:hover {
+        background: #3d444d;
+    }
+    Button#confirm {
+        color: #ffffff;
+        background: #2ea043;
+        text-style: bold;
+    }
+    Button#cancel, Button#close {
+        color: #ffffff;
+        background: #30363d;
     }
     #confirm-dialog {
         width: 78;
@@ -288,7 +308,7 @@ class ToolMateApp(App[None]):
         Binding("s", "scan", "[s] Scan"),
         Binding("i", "install", "[i] Install"),
         Binding("u", "update", "[u] Update"),
-        Binding("b", "install_all_missing", "[b] Install All Missing"),
+        Binding("b", "install_all_missing", "[b] Batch Install"),
         Binding("c", "configure_environment", "[c] Configure Env"),
         Binding("m", "toggle_safe_mode", "[m] Safe Mode"),
         Binding("x", "cancel_install", "[x] Cancel operation"),
@@ -328,13 +348,31 @@ class ToolMateApp(App[None]):
             with Vertical(id="detail-pane"):
                 yield Static("Select a dependency.", id="detail")
                 yield RichLog(id="install-output", wrap=True, highlight=True)
-        yield Static(
-            "s Scan   i Install   u Update   b Install All Missing   "
-            "c Configure Env   m Safe Mode: OFF   "
-            "x Cancel operation   / Filter   q Quit",
-            id="keys",
-        )
-        yield Footer()
+        with Horizontal(id="shortcut-bar"):
+            yield Button(Text("[s] Scan"), id="shortcut-scan", action="app.scan")
+            yield Button(
+                Text("[i] Install"), id="shortcut-install", action="app.install"
+            )
+            yield Button(Text("[u] Update"), id="shortcut-update", action="app.update")
+            yield Button(
+                Text("[b] Batch Install"),
+                id="shortcut-batch-install",
+                action="app.install_all_missing",
+            )
+            yield Button(
+                Text("[c] Configure Env"),
+                id="shortcut-configure-env",
+                action="app.configure_environment",
+            )
+            yield Button(
+                Text("[m] Safe Mode"),
+                id="shortcut-safe-mode",
+                action="app.toggle_safe_mode",
+            )
+            yield Button(
+                Text("[/] Filter"), id="shortcut-filter", action="app.filter"
+            )
+            yield Button(Text("[q] Quit"), id="shortcut-quit", action="app.quit")
 
     async def on_mount(self) -> None:
         self.query_one("#header-bar", Static).border_title = "System Overview"
@@ -342,6 +380,12 @@ class ToolMateApp(App[None]):
         self.query_one("#list-pane", Vertical).border_title = "Dependencies"
         self.query_one("#detail-pane", Vertical).border_title = "Package Details"
         self.query_one("#install-output", RichLog).border_title = "Install Output"
+        self.query_one("#install-output", RichLog).write(
+            Text(
+                "Ready. Select a tool and press [i] to install, [u] to update, "
+                "or [m] to toggle Safe Mode."
+            )
+        )
         self.query_one("#dependency-table", DataTable).focus()
         await self.action_scan()
 
@@ -408,11 +452,6 @@ class ToolMateApp(App[None]):
                 f"[bold yellow]SAFE MODE: {state}[/bold yellow]"
             )
         state = "ON" if self.safe_mode else "OFF"
-        self._main_screen().query_one("#keys", Static).update(
-            "s Scan   i Install   u Update   b Install All Missing   "
-            "c Configure Env   "
-            f"m Safe Mode: {state}   x Cancel operation   / Filter   q Quit"
-        )
         self.logger.info("Safe Mode toggled %s.", state)
         self.notify(f"Safe Mode {state}")
 
@@ -526,7 +565,7 @@ class ToolMateApp(App[None]):
             f"Available update: {entry.available_version or 'Not checked'}\n\n"
             "[bold]Compatibility Constraints[/bold]\n"
             f"{constraints}\n\n"
-            "[bold]Planned Install / Fix[/bold]\n"
+            "[bold]Command to Run:[/bold]\n"
             f"[cyan]{command}[/cyan]\n\n"
             f"[bold]Detail[/bold]\n{entry.detail}"
         )
